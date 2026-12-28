@@ -9,9 +9,9 @@ for (const lang of ['ar', 'en']) {
       const { invoiceHTML } = await import('/src/web/print.js');
       const services = Array.from({ length: 95 }, (_, i) => ({
         name: `${lang === 'ar' ? 'جلسة رعاية منزلية ومتابعة الحالة الصحية' : 'Home care visit and patient monitoring'} - ITEM${String(i + 1).padStart(3, '0')}`,
-        date: '2026-09-01', sectionId: i < 70 ? 'a' : 'b', quantity: 1, price: 100, total: 100,
+        date: '2026-09-' + String(1 + i % 12).padStart(2, '0'), sectionId: i < 70 ? 'a' : 'b', quantity: 1, price: 100, total: 100,
       }));
-      return invoiceHTML({ invoiceId: 'QA-095', sections: [
+      return invoiceHTML({ invoiceId: 'QA-095', date: '2026-09-14', sections: [
         { id: 'a', title: lang === 'ar' ? 'الرعاية المنزلية' : 'Home care' },
         { id: 'b', title: lang === 'ar' ? 'المتابعة والتأهيل' : 'Follow-up care' },
       ], services, total: 9500, paid: 1000, remaining: 8500,
@@ -38,7 +38,9 @@ for (const lang of ['ar', 'en']) {
       if (lang === 'en' && content.includes('ITEM')) expect(content).toContain('Item / Service Name');
     }
     if (lang === 'en') {
-      expect(pages.at(-1)).toContain('8,500'.replace(',', ''));
+      expect(text.match(/Home care(?! visit)/g)).toHaveLength(1);
+      expect(text.match(/Follow-up care/g)).toHaveLength(1);
+      expect(pages.at(-1)).toContain('8,500.00');
       expect(pages.at(-1)).toContain('Approved');
     }
     execFileSync('pdftoppm', ['-scale-to', '1000', '-png', pdf, testInfo.outputPath(`page-${lang}`)]);

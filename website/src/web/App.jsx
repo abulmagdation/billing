@@ -27,7 +27,13 @@ import {
 import { translations } from "../i18n/translations";
 import { api } from "./api";
 import { printInvoice, printReport } from "./print";
-import { invoiceSections } from "./invoice-sections";
+import {
+  cents,
+  displayDate,
+  invoiceSections,
+  subtotal,
+  serviceTotal,
+} from "./invoice-sections";
 
 const words = {
   ar: {
@@ -44,6 +50,8 @@ const words = {
     addSection: "إضافة قسم",
     generalSection: "الخدمات",
     sectionError: "اكتب عنوانًا لكل قسم وأضف بندًا واحدًا على الأقل لكل قسم.",
+    draftError: "أضف البند المكتوب أو امسح بياناته قبل الحفظ.",
+    mergeHint: "سيتم تجميع الأقسام المتطابقة في الاسم عند الحفظ.",
     search: "ابحث بالاسم أو رقم الفاتورة…",
     empty: "لا توجد سجلات لعرضها",
     emptySub: "ابدأ بإضافة ملف جديد، أو جرّب تغيير البحث.",
@@ -116,6 +124,8 @@ const words = {
     addSection: "Add section",
     generalSection: "Services",
     sectionError: "Every section needs a title and at least one item.",
+    draftError: "Add the pending item or clear its fields before saving.",
+    mergeHint: "Sections with matching names will be combined when saved.",
     search: "Search by name or invoice number…",
     empty: "No records to display",
     emptySub: "Create a new record or try a different search.",
@@ -182,6 +192,12 @@ const today = () => {
   const now = new Date();
   return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
 };
+// The LAN development site can run over HTTP where randomUUID is unavailable.
+const newId = () =>
+  crypto.randomUUID?.() ||
+  Array.from(crypto.getRandomValues(new Uint8Array(16)), (n) =>
+    n.toString(16).padStart(2, "0"),
+  ).join("");
 const initials = (name) =>
   (name || "?")
     .trim()
@@ -230,6 +246,25 @@ export default function App() {
   const [modal, setModal] = useState(null),
     [toast, setToast] = useState("");
   useEffect(() => {
+    function resetWorkspace() {
+      setSession(null);
+      setModal(null);
+      setRecords([]);
+      setPatient(null);
+      setSearch("");
+      setQuery("");
+      setFilter("all");
+      setTab("patients");
+      setPage(1);
+      setMore(false);
+      setBusy(false);
+      setError("");
+      setToast("");
+    }
+    window.addEventListener("session-expired", resetWorkspace);
+    return () => window.removeEventListener("session-expired", resetWorkspace);
+  }, []);
+  useEffect(() => {
     document.documentElement.dir = rtl ? "rtl" : "ltr";
     document.documentElement.lang = lang;
     localStorage.setItem("app_language", lang);
@@ -262,7 +297,7 @@ export default function App() {
     setError("");
     const path = patient
       ? `/invoices/${patient._id}`
-      : `/${tab}?page=${page}&limit=12&search=${encodeURIComponent(query)}`;
+      : `/${tab}?page=${page}&limit=12&search=${encodeURIComponent(query)}&filter=${filter}`;
     api(path, { signal: controller.signal })
       .then((data) => {
         if (controller.signal.aborted) return;
@@ -277,13 +312,17 @@ export default function App() {
         if (!controller.signal.aborted) setBusy(false);
       });
     return () => controller.abort();
-  }, [session, tab, patient, page, query, revision]);
+  }, [session, tab, patient, page, query, revision, filter]);
   useEffect(() => {
     if (!toast) return;
     const id = setTimeout(() => setToast(""), 4500);
     return () => clearTimeout(id);
   }, [toast]);
   const navigate = (value) => {
+    if (value === tab && !patient) {
+      reload();
+      return;
+    }
     setTab(value);
     setPatient(null);
     setSearch("");
@@ -300,19 +339,12 @@ export default function App() {
     new Intl.NumberFormat(lang === "ar" ? "ar-EG" : "en-GB", {
       maximumFractionDigits: 2,
     }).format(Number(value) || 0);
-  const date = (value) =>
-    value
-      ? new Date(value).toLocaleDateString(lang === "ar" ? "ar-EG" : "en-GB", {
-          day: "numeric",
-          month: "short",
-          year: "numeric",
-        })
-      : "—";
-  const exportRecord = (item, report = false) => {
+  const date = (value) => displayDate(value, lang);
+  const exportRecord = async (item, report = false) => {
     try {
       const p = patient || item.patientId || {};
-      if (report) printReport(item, p.name || "—", lang);
-      else printInvoice(item, p.name || "—", p.type, lang);
+      if (report) await printReport(item, p.name || "—", lang);
+      else await printInvoice(item, p.name || "—", p.type, lang);
       setToast(w.printHint);
     } catch {
       setToast(w.error);
@@ -356,8 +388,7 @@ export default function App() {
     } catch {}
     sessionStorage.removeItem("userToken");
     sessionStorage.removeItem("userId");
-    setSession(null);
-    navigate("patients");
+    window.dispatchEvent(new Event("session-expired"));
   }
   if (checking)
     return (
@@ -601,7 +632,10 @@ export default function App() {
                   <button
                     key={key}
                     className={filter === key ? "selected" : ""}
-                    onClick={() => setFilter(key)}
+                    onClick={() => {
+                      setFilter(key);
+                      setPage(1);
+                    }}
                   >
                     {label}
                   </button>
@@ -649,6 +683,8 @@ export default function App() {
                       key={item._id}
                       onClick={() => {
                         setPatient(item);
+                        setRecords([]);
+                        setMore(false);
                         setSearch("");
                         setQuery("");
                         setPage(1);
@@ -844,11 +880,14 @@ function Editor({ modal, close, w, t, lang, onSaved }) {
     initialSections.map(({ id, title }) => ({ id, title })),
   );
   const [activeSection, setActiveSection] = useState(initialSections[0].id);
-  const [services, setServices] = useState(
+  const [services, setServices] = useState(() =>
     initialSections.flatMap((section) =>
       section.services.map((s) => ({
         ...s,
-        id: s.id || crypto.randomUUID(),
+        id: newId(),
+        name: s.name || s.serviceName,
+        quantity: s.quantity ?? 1,
+        total: serviceTotal({ price: s.price, quantity: s.quantity }),
         sectionId: section.id,
       })),
     ),
@@ -860,8 +899,8 @@ function Editor({ modal, close, w, t, lang, onSaved }) {
     quantity: "1",
     date: today(),
   });
-  const total =
-    Math.round(services.reduce((n, s) => n + Number(s.total), 0) * 100) / 100;
+  const total = subtotal(services);
+  const grouped = invoiceSections({ sections, services });
   useEffect(() => {
     const before = document.activeElement;
     const dialog = document.querySelector("dialog");
@@ -875,6 +914,8 @@ function Editor({ modal, close, w, t, lang, onSaved }) {
       !draft.name.trim() ||
       !Number.isFinite(price) ||
       price <= 0 ||
+      cents(price) / 100 !== price ||
+      !Number.isSafeInteger(cents(price) * quantity) ||
       !Number.isInteger(quantity) ||
       quantity < 1 ||
       !draft.date
@@ -890,8 +931,8 @@ function Editor({ modal, close, w, t, lang, onSaved }) {
         name: draft.name.trim(),
         price,
         quantity,
-        total: Math.round(price * quantity * 100) / 100,
-        id: crypto.randomUUID(),
+        total: (cents(price) * quantity) / 100,
+        id: newId(),
       },
     ]);
     setDraft({ ...draft, name: "", price: "", quantity: "1" });
@@ -901,6 +942,10 @@ function Editor({ modal, close, w, t, lang, onSaved }) {
     e.preventDefault();
     setError("");
     const f = Object.fromEntries(new FormData(e.currentTarget));
+    if (modal.kind === "invoice" && (draft.name.trim() || draft.price)) {
+      setError(w.draftError);
+      return;
+    }
     if (
       modal.kind === "invoice" &&
       sections.some(
@@ -953,13 +998,11 @@ function Editor({ modal, close, w, t, lang, onSaved }) {
           body: {
             patientId: modal.patient._id,
             date: f.date,
-            sections: sections.map((s) => ({ ...s, title: s.title.trim() })),
-            services: invoiceSections({ sections, services }).flatMap(
-              (s) => s.services,
-            ),
+            sections: grouped.map(({ id, title }) => ({ id, title })),
+            services: grouped.flatMap((s) => s.services),
             total,
             paid: Number(paid),
-            remaining: Math.round((total - Number(paid)) * 100) / 100,
+            remaining: (cents(total) - cents(paid)) / 100,
             notes: f.notes,
           },
         });
@@ -1107,7 +1150,7 @@ function Editor({ modal, close, w, t, lang, onSaved }) {
                         type="button"
                         icon={Plus}
                         onClick={() => {
-                          const id = crypto.randomUUID();
+                          const id = newId();
                           setSections((all) => [...all, { id, title: "" }]);
                           setActiveSection(id);
                         }}
@@ -1170,20 +1213,48 @@ function Editor({ modal, close, w, t, lang, onSaved }) {
                     </Button>
                   </section>
                   <div className="service-list">
-                    {invoiceSections({ sections, services }).map((section) => (
+                    {grouped.length < sections.length && (
+                      <p className="notice">{w.mergeHint}</p>
+                    )}
+                    {grouped.map((section) => (
                       <section className="section-preview" key={section.id}>
-                        <h3 dir="auto">{section.title}</h3>
+                        <h3>
+                          <bdi>{section.title}</bdi>
+                          <span>
+                            {subtotal(section.services).toFixed(2)} {t.currency}
+                          </span>
+                        </h3>
                         {section.services.map((s) => (
                           <div key={s.id}>
                             <span dir="auto">
                               {s.name}
                               <small>
                                 {s.quantity} × {s.price} ·{" "}
-                                {s.date?.slice(0, 10)}
+                                {displayDate(s.date, lang, true) === "—" ? (
+                                  <input
+                                    aria-label={w.date + " · " + s.name}
+                                    type="date"
+                                    required
+                                    onChange={(event) => {
+                                      const date = event.target.value;
+                                      setServices((all) =>
+                                        all.map((item) =>
+                                          item.id === s.id
+                                            ? { ...item, date }
+                                            : item,
+                                        ),
+                                      );
+                                    }}
+                                  />
+                                ) : (
+                                  <bdi dir="ltr">
+                                    {displayDate(s.date, lang, true)}
+                                  </bdi>
+                                )}
                               </small>
                             </span>
                             <b>
-                              {s.total} {t.currency}
+                              {s.total.toFixed(2)} {t.currency}
                             </b>
                             <button
                               type="button"

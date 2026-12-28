@@ -16,6 +16,16 @@ export async function api(path, { method = "GET", body, signal } = {}) {
       body: body ? JSON.stringify(body) : undefined,
     });
     const data = await response.json().catch(() => ({}));
+    if (
+      response.status === 401 &&
+      token &&
+      path !== "/auth/login" &&
+      token === sessionStorage.getItem("userToken")
+    ) {
+      sessionStorage.removeItem("userToken");
+      sessionStorage.removeItem("userId");
+      window.dispatchEvent(new Event("session-expired"));
+    }
     if (!response.ok)
       throw new Error(data.error || data.message || `HTTP ${response.status}`);
     return data;

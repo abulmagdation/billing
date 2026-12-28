@@ -2,7 +2,7 @@ import React, { useState, useEffect, useCallback } from 'react';
 import { ScrollView, View, StyleSheet, Alert, ActivityIndicator, TouchableOpacity, Platform, StatusBar, I18nManager, KeyboardAvoidingView, Modal } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { Provider as PaperProvider, MD3DarkTheme, Text, TextInput, configureFonts, Divider } from 'react-native-paper';
-import { NavigationContainer, useFocusEffect } from '@react-navigation/native';
+import { NavigationContainer, useFocusEffect, createNavigationContainerRef } from '@react-navigation/native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import { createBottomTabNavigator } from '@react-navigation/bottom-tabs';
 import * as Print from 'expo-print';
@@ -12,6 +12,9 @@ import { useFonts, Cairo_400Regular, Cairo_600SemiBold, Cairo_700Bold } from '@e
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import DateTimePicker from '@react-native-community/datetimepicker';
 import axios from 'axios';
+import { cents, displayDate, invoiceSections, subtotal } from '../shared/invoice.mjs';
+import { baseDesign } from '../shared/print-design.mjs';
+import { createPrintTemplates } from '../shared/print.mjs';
 import { LinearGradient } from 'expo-linear-gradient';
 import { LanguageProvider, useLanguage } from './src/context/LanguageContext';
 import { translations } from './src/i18n/translations';
@@ -26,167 +29,53 @@ I18nManager.forceRTL(false);
 
 const Stack = createNativeStackNavigator();
 const Tab = createBottomTabNavigator();
-const API_URL = 'http://192.168.1.4:5000/api';
+const API_URL = process.env.EXPO_PUBLIC_API_URL || 'http://192.168.1.4:5000/api';
 
-const isArabic = (text) => /[\u0600-\u06FF]/.test(text);
-
-const autoTranslateText = async (text, lang) => { return text; };
-
-const formatClientName = async (name, lang) => {
-  if (!name) return name;
-  const isNameArabic = isArabic(name);
-  if (lang === 'ar' && !isNameArabic) {
-    try {
-      const res = await axios.get(`https://inputtools.google.com/request?text=${encodeURIComponent(name)}&itc=ar-t-i0-und&num=1&cp=0&cs=1&ie=utf-8&oe=utf-8&app=demopage`);
-      if (res.data && res.data[1] && res.data[1][0] && res.data[1][0][1] && res.data[1][0][1][0]) {
-        return res.data[1][0][1][0];
-      }
-    } catch (e) { console.log('Transliteration error', e); }
-  } else if (lang === 'en' && isNameArabic) {
-    return name;
+const api = axios.create();
+const navigationRef = createNavigationContainerRef();
+api.interceptors.request.use(async (config) => {
+  const token = await AsyncStorage.getItem('userToken');
+  if (token && config.url.startsWith(API_URL + '/')) config.headers.Authorization = 'Bearer ' + token;
+  return config;
+});
+api.interceptors.response.use(response => response, async error => {
+  if (error.response?.status === 401 && !error.config.url.includes('/auth/')) {
+    const current = await AsyncStorage.getItem('userToken');
+    if (current && error.config.headers.Authorization === 'Bearer ' + current) {
+      await AsyncStorage.multiRemove(['userToken', 'userId']);
+      if (navigationRef.isReady()) navigationRef.resetRoot({ index: 0, routes: [{name:'Login'}] });
+    }
   }
-  return name;
-};
+  throw error;
+});
 
-const TranslatedText = ({ text, lang, isName, style }) => {
-  const [displayText, setDisplayText] = React.useState(text);
-  React.useEffect(() => {
-    let isMounted = true;
-    const updateText = async () => {
-      if (isName && text) {
-        const translated = await formatClientName(text, lang);
-        if (isMounted) setDisplayText(translated);
-      } else {
-        if (isMounted) setDisplayText(text);
-      }
-    };
-    updateText();
-    return () => { isMounted = false; };
-  }, [text, lang, isName]);
-  return <Text style={style}>{displayText}</Text>;
-};
+const TranslatedText = ({ text, style }) => <Text style={style}>{text}</Text>;
 
 const COMPANY_LOGO_BASE64 = `data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 130" width="400" height="130"><defs><linearGradient id="primaryGrad" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0%" stop-color="%231E3A8A"/><stop offset="100%" stop-color="%233B82F6"/></linearGradient><linearGradient id="accentGrad" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0%" stop-color="%233B82F6"/><stop offset="100%" stop-color="%2360A5FA"/></linearGradient><filter id="subtleShadow" x="-10%" y="-10%" width="120%" height="120%"><feDropShadow dx="0" dy="4" stdDeviation="4" flood-color="%23000" flood-opacity="0.08"/></filter></defs><g filter="url(%23subtleShadow)"><rect x="15" y="15" width="85" height="85" rx="24" fill="url(%23primaryGrad)"/><path d="M 45 33 C 45 30 70 30 70 33 C 70 52 45 55 45 77 C 45 82 70 82 70 77" fill="none" stroke="%23FFFFFF" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/><circle cx="70" cy="33" r="5.5" fill="%2360A5FA"/><circle cx="45" cy="77" r="5.5" fill="%2360A5FA"/><path d="M 33 57.5 L 82 57.5" fill="none" stroke="url(%23accentGrad)" stroke-width="7.5" stroke-linecap="round"/></g><text x="120" y="62" font-family="'Cairo', sans-serif" font-weight="900" font-size="36" fill="%231E3A8A" letter-spacing="-0.5">رتال كير</text><text x="122" y="86" font-family="'Cairo', sans-serif" font-weight="700" font-size="16" fill="%233B82F6" letter-spacing="1">RETAL CARE</text><text x="122" y="104" font-family="'Cairo', sans-serif" font-weight="600" font-size="12" fill="%2364748B">للمستلزمات والأجهزة الطبية</text></svg>`;
 
 const STAMP_BASE64 = `data:image/svg+xml;utf8,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200" width="200" height="200"><defs><linearGradient id="stampGrad" x1="0%" y1="0%" x2="100%" y2="100%"><stop offset="0%" stop-color="%231E3A8A"/><stop offset="100%" stop-color="%232563EB"/></linearGradient></defs><circle cx="100" cy="100" r="92" fill="none" stroke="url(%23stampGrad)" stroke-width="5" stroke-dasharray="12,4"/><circle cx="100" cy="100" r="82" fill="none" stroke="url(%23stampGrad)" stroke-width="2"/><path id="circlePathTop" d="M 30,100 A 70,70 0 0,1 170,100" fill="none"/><text font-family="'Cairo', sans-serif" font-size="14" font-weight="800" fill="%231E3A8A"><textPath href="%23circlePathTop" startOffset="50%" text-anchor="middle">شركة رتال كير الطبية</textPath></text><path id="circlePathBottom" d="M 170,100 A 70,70 0 0,1 30,100" fill="none"/><text font-family="'Cairo', sans-serif" font-size="12" font-weight="700" fill="%232563EB"><textPath href="%23circlePathBottom" startOffset="50%" text-anchor="middle">RETAL CARE MEDICAL CO.</textPath></text><circle cx="100" cy="100" r="50" fill="none" stroke="%233B82F6" stroke-width="1.5" stroke-dasharray="4,2"/><g transform="translate(100, 100) scale(0.65) translate(-40, -40)"><path d="M 25 15 C 25 12 55 12 55 15 C 55 34 25 37 25 59 C 25 64 55 64 55 59" fill="none" stroke="%231E3A8A" stroke-width="7" stroke-linecap="round"/><path d="M 15 37 L 65 37" fill="none" stroke="%232563EB" stroke-width="6" stroke-linecap="round"/></g><path d="M 45,100 L 55,100 M 145,100 L 155,100" stroke="%231E3A8A" stroke-width="3" stroke-linecap="round"/><text x="100" y="142" font-family="'Cairo', sans-serif" font-size="12" font-weight="900" fill="%231E3A8A" text-anchor="middle">معتمد / APPROVED</text></svg>`;
 
-const formatDate = (isoString, lang) => {
-  if (!isoString) return '';
-  const d = new Date(isoString);
-  return d.toLocaleDateString(lang === 'ar' ? 'ar-EG' : 'en-US', { year: 'numeric', month: 'short', day: 'numeric' });
-};
+const formatDate = (value, lang) => displayDate(value instanceof Date ? value.toISOString() : value, lang);
+const calendarDay = date => [date.getFullYear(), String(date.getMonth()+1).padStart(2,'0'), String(date.getDate()).padStart(2,'0')].join('-');
+// The old artwork escapes hashes but also contains literal percentages.
+const svgUri = src => 'data:image/svg+xml;charset=utf-8,' +
+  encodeURIComponent(src.slice(src.indexOf(',') + 1).replace(/%23/g, '#'));
+const { invoiceHTML, reportHTML } = createPrintTemplates({
+  translations,
+  logo: svgUri(COMPANY_LOGO_BASE64),
+  seal: svgUri(STAMP_BASE64),
+  printDesign: baseDesign + '.stamp-viewport{width:105px;aspect-ratio:1}.stamp-viewport img{inset:0;width:100%}',
+});
 
 const generateInvoicePDF = async (invoiceData, patientName, patientType, lang, t) => {
   try {
-    const isRTL = lang === 'ar';
-    const direction = isRTL ? 'rtl' : 'ltr';
-    const align = isRTL ? 'right' : 'left';
-    
-    let servicesRows = '';
-    const services = invoiceData.services || [];
-    services.forEach((s, idx) => {
-      servicesRows += `
-        <tr>
-          <td style="padding: 12px; border-bottom: 1px solid ${COLORS.divider};">${idx + 1}</td>
-          <td style="padding: 12px; border-bottom: 1px solid ${COLORS.divider}; font-weight: bold;">${s.name}</td>
-          <td style="padding: 12px; border-bottom: 1px solid ${COLORS.divider};">${s.quantity}</td>
-          <td style="padding: 12px; border-bottom: 1px solid ${COLORS.divider};">${s.price}</td>
-          <td style="padding: 12px; border-bottom: 1px solid ${COLORS.divider}; font-weight: bold; color: ${COLORS.primary};">${s.total}</td>
-        </tr>
-      `;
-    });
-
-    const htmlContent = `
-      <!DOCTYPE html>
-      <html lang="${lang}" dir="${direction}">
-      <head>
-        <meta charset="UTF-8">
-        <style>
-          @import url('https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700&display=swap');
-          body { font-family: 'Cairo', sans-serif; padding: 40px; color: ${COLORS.textMain}; }
-          .header { display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 40px; border-bottom: 2px solid ${COLORS.primary}; padding-bottom: 20px; }
-          .logo { width: 120px; height: 120px; object-fit: contain; }
-          .company-details { text-align: ${align}; }
-          .company-name { color: ${COLORS.primary}; font-size: 28px; margin: 0 0 5px 0; font-weight: 700; }
-          .company-sub { color: ${COLORS.textSub}; font-size: 14px; margin: 0; }
-          .invoice-title { text-align: center; font-size: 24px; color: ${COLORS.secondary}; margin-bottom: 30px; font-weight: 700; background: ${COLORS.background}; padding: 10px; border-radius: 8px; }
-          .info-section { display: flex; justify-content: space-between; margin-bottom: 30px; }
-          .info-box { width: 48%; }
-          .info-label { font-size: 12px; color: ${COLORS.textSub}; font-weight: 600; }
-          .info-value { font-size: 16px; font-weight: 700; margin-top: 4px; }
-          table { width: 100%; border-collapse: collapse; margin-bottom: 30px; }
-          th { background-color: ${COLORS.primary}; color: white; padding: 12px; text-align: ${align}; font-weight: 600; }
-          .totals { width: 300px; margin-${isRTL ? 'right' : 'left'}: auto; background: ${COLORS.background}; padding: 20px; border-radius: 12px; }
-          .total-row { display: flex; justify-content: space-between; margin-bottom: 10px; font-size: 16px; }
-          .total-row.final { font-size: 22px; font-weight: 700; color: ${COLORS.primary}; border-top: 2px solid ${COLORS.divider}; padding-top: 10px; }
-          .footer { margin-top: 60px; text-align: center; color: ${COLORS.textSub}; font-size: 14px; border-top: 1px solid ${COLORS.divider}; padding-top: 20px; display: flex; justify-content: space-between; align-items: center; }
-          .stamp { width: 150px; opacity: 0.8; }
-        </style>
-      </head>
-      <body>
-        <div class="header">
-          <div class="company-details">
-            <h1 class="company-name">RETAL Dental Clinic</h1>
-            <p class="company-sub">Dr. Ahmed Mohammed</p>
-            <p class="company-sub">123 Medical Center, Downtown, City</p>
-            <p class="company-sub">+123 456 7890 | info@retaldental.com</p>
-          </div>
-          <img src="${COMPANY_LOGO_BASE64}" class="logo" />
-        </div>
-
-        <div class="invoice-title">${t.invoiceTitleLabel} ${invoiceData.invoiceId ? '#'+invoiceData.invoiceId : ''}</div>
-
-        <div class="info-section">
-          <div class="info-box">
-            <div class="info-label">${patientType === 'entity' ? t.entityNameLabel : t.patientNameLabel}</div>
-            <div class="info-value">${patientName}</div>
-          </div>
-          <div class="info-box" style="text-align: ${isRTL ? 'left' : 'right'}">
-            <div class="info-label">${t.serviceDateLabel}</div>
-            <div class="info-value">${formatDate(invoiceData.date, lang)}</div>
-          </div>
-        </div>
-
-        <table>
-          <thead>
-            <tr>
-              <th>#</th>
-              <th>${t.serviceNameLabel}</th>
-              <th>${t.quantityLabel}</th>
-              <th>${t.priceLabel}</th>
-              <th>${t.totalLabel}</th>
-            </tr>
-          </thead>
-          <tbody>
-            ${servicesRows}
-          </tbody>
-        </table>
-
-        <div class="totals">
-          <div class="total-row"><span>${t.totalLabel}:</span> <strong>${invoiceData.total} ${t.currency}</strong></div>
-          <div class="total-row" style="color: ${COLORS.success}"><span>${t.paid}:</span> <strong>${invoiceData.paid} ${t.currency}</strong></div>
-          <div class="total-row final" style="color: ${invoiceData.remaining > 0 ? COLORS.danger : COLORS.success}">
-            <span>${t.remainingBalanceLabel}:</span> <span>${invoiceData.remaining} ${t.currency}</span>
-          </div>
-        </div>
-
-        <div class="footer">
-          <div>
-            <p style="margin:0">${t.thankYouMessage}</p>
-            <p style="margin:5px 0 0 0; font-size:12px">${t.visitAgainMessage}</p>
-          </div>
-          <img src="${STAMP_BASE64}" class="stamp" />
-        </div>
-      </body>
-      </html>
-    `;
-
+    const htmlContent = invoiceHTML(invoiceData, patientName, patientType, lang);
     const { base64 } = await Print.printToFileAsync({ html: htmlContent, base64: true });
-    const newPath = `${FileSystem.documentDirectory}invoice_${invoiceData.invoiceId || Date.now()}.pdf`;
+    const newPath = `${FileSystem.documentDirectory}invoice_${String(invoiceData.invoiceId || Date.now()).replace(/[^A-Za-z0-9_-]/g, "_")}.pdf`;
     await FileSystem.writeAsStringAsync(newPath, base64, { encoding: FileSystem.EncodingType.Base64 });
     
     if (await Sharing.isAvailableAsync()) {
-      await Sharing.shareAsync(newPath, { mimeType: 'application/pdf', dialogTitle: t.invoiceTitleLabel });
+      await Sharing.shareAsync(newPath, { mimeType: 'application/pdf', dialogTitle: t.pdfDocTitle });
     } else {
       Alert.alert(t.alertError, t.sharingNotAvailable);
     }
@@ -198,62 +87,7 @@ const generateInvoicePDF = async (invoiceData, patientName, patientType, lang, t
 
 const generateReportPDF = async (reportText, patientName, reportDate, lang, t) => {
   try {
-    const isRTL = lang === 'ar';
-    const dir = isRTL ? 'rtl' : 'ltr';
-    const align = isRTL ? 'right' : 'left';
-    const borderSide = isRTL ? 'border-right' : 'border-left';
-
-    const translatedPatientName = await formatClientName(patientName, lang);
-    const translatedReportText = await autoTranslateText(reportText, lang);
-    const formattedReportText = translatedReportText.replace(/\n/g, '<br/>');
-
-    const htmlContent = `
-      <html dir="${dir}">
-      <head>
-        <meta charset="utf-8">
-        <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700&display=swap" rel="stylesheet">
-        <style>
-        body { font-family: 'Cairo', sans-serif; padding: 25px 40px; background-color: #ffffff; color: ${COLORS.textMain}; margin: 0; }
-        .invoice-container { padding: 10px; }
-        .header { display: flex; justify-content: space-between; align-items: center; border-bottom: 2px solid ${COLORS.primary}; padding-bottom: 15px; margin-bottom: 25px; }
-        .patient-box { background: ${COLORS.surfaceVariant}; border-${borderSide}: 4px solid ${COLORS.primary}; padding: 15px; border-radius: 8px; margin-bottom: 30px; }
-        .patient-box p { margin: 0; font-size: 18px; font-weight: 600; color: ${COLORS.textMain}; }
-        .patient-box span { color: ${COLORS.primary}; font-weight: 700; margin: 0 5px; }
-        .report-content { font-size: 16px; line-height: 1.8; color: ${COLORS.textMain}; margin-bottom: 40px; min-height: 300px; }
-        .bottom-section { display: flex; justify-content: flex-start; align-items: center; margin-top: 40px; page-break-inside: avoid; background: ${COLORS.surfaceVariant}; border-radius: 12px; border: 1px solid ${COLORS.divider}; padding: 20px; }
-        .stamp-container { text-align: center; width: 40%; }
-        .signature-title { color: ${COLORS.textMain}; font-size: 18px; font-weight: 700; margin-bottom: 15px; }
-        </style>
-      </head>
-      <body>
-        <div class="invoice-container">
-          <div class="header">
-            <div class="header-text" style="text-align: ${align};">
-              <h1 style="color: ${COLORS.primary}; font-size: 28px; font-weight: 700; margin: 0;">${t.reportPdfTitle || 'Medical Report'}</h1>
-              <h2 style="color: ${COLORS.textSub}; font-size: 16px; margin: 5px 0 0 0; font-weight: 600;">${t.pdfCompanySubtitle || t.clinicName || 'From RetalCare Medical Company'}</h2>
-            </div>
-            <img src="${COMPANY_LOGO_BASE64}" class="company-logo" style="max-height: 80px;" alt="Logo" />
-          </div>
-          <div class="patient-box">
-            <p>${t.reportPatientNameLabel || 'Patient Name'}: <span>${translatedPatientName}</span></p>
-            <p style="margin-top: 10px; font-size: 14px; color: ${COLORS.textSub};">${t.reportDateLabel || 'Date'}: ${formatDate(reportDate, lang)}</p>
-          </div>
-          
-          <div class="report-content">
-            ${formattedReportText}
-          </div>
-
-          <div class="bottom-section">
-            <div class="stamp-container">
-              <div class="signature-title">${t.pdfApprovedStamp || 'Approved'}</div>
-              <img src="${STAMP_BASE64}" class="stamp-img" style="max-width: 140px; height: auto;" alt="Stamp" />
-            </div>
-          </div>
-        </div>
-      </body>
-      </html>
-    `;
-
+    const htmlContent = reportHTML({date: reportDate, content: reportText}, patientName, lang);
     const { base64 } = await Print.printToFileAsync({ html: htmlContent, base64: true });
     const newPath = `${FileSystem.documentDirectory}${t.reportPdfFileNamePrefix || 'Report'}_${Date.now()}.pdf`;
     await FileSystem.writeAsStringAsync(newPath, base64, { encoding: FileSystem.EncodingType.Base64 });
@@ -309,15 +143,15 @@ function AddReportScreen({ route, navigation }) {
     }
     
     try {
-      const isoDate = reportDate.toISOString();
+      const isoDate = calendarDay(reportDate);
       if (reportToEdit) {
-        await axios.put(`${API_URL}/reports/${reportToEdit._id}`, {
+        await api.put(`${API_URL}/reports/${reportToEdit._id}`, {
           patientId: patient._id,
           date: isoDate,
           content: reportText
         });
       } else {
-        await axios.post(`${API_URL}/reports`, {
+        await api.post(`${API_URL}/reports`, {
           patientId: patient._id,
           date: isoDate,
           content: reportText
@@ -326,7 +160,6 @@ function AddReportScreen({ route, navigation }) {
       await generateReportPDF(reportText, patient.name, isoDate, lang, t);
       navigation.goBack();
     } catch (err) {
-      console.error(err);
       Alert.alert(t.alertError, 'Failed to save report');
     }
   };
@@ -343,7 +176,7 @@ function AddReportScreen({ route, navigation }) {
             </Text>
             <TouchableOpacity onPress={() => setShowDatePicker(true)} activeOpacity={0.8} style={{ backgroundColor: COLORS.surfaceVariant, padding: 15, borderRadius: 12, borderWidth: 1, borderColor: COLORS.glassBorder }}>
               <Text style={{ fontFamily: 'Cairo_600SemiBold', color: COLORS.primary, textAlign: textAlign }}>
-                {formatDate(reportDate.toISOString(), lang)}
+                {formatDate(calendarDay(reportDate), lang)}
               </Text>
             </TouchableOpacity>
             {showDatePicker && <DateTimePicker value={reportDate} mode="date" display="default" onChange={(e, d) => { setShowDatePicker(false); if(d) setReportDate(d); }} />}
@@ -388,14 +221,14 @@ function ReportsListScreen({ navigation }) {
   const fetchReports = async (pageNum = 1) => {
     if (pageNum === 1) setLoading(true);
     try {
-      const res = await axios.get(`${API_URL}/reports?page=${pageNum}&limit=10`);
+      const res = await api.get(`${API_URL}/reports?page=${pageNum}&limit=10`);
       if (pageNum === 1) {
         setReports(res.data);
       } else {
         setReports(prev => [...prev, ...res.data]);
       }
       setHasMore(res.data.length === 10);
-    } catch (err) { console.log(err); }
+    } catch (err) { console.warn("Request failed", err.response?.status); }
     finally { setLoading(false); }
   };
 
@@ -417,9 +250,9 @@ function ReportsListScreen({ navigation }) {
       { text: t.cancelBtn, style: 'cancel' },
       { text: t.deleteBtn || 'Delete', style: 'destructive', onPress: async () => {
           try {
-            await axios.delete(`${API_URL}/reports/${id}`);
+            await api.delete(`${API_URL}/reports/${id}`);
             fetchReports();
-          } catch (err) { console.log(err); }
+          } catch (err) { console.warn("Request failed", err.response?.status); }
       }}
     ]);
   };
@@ -566,11 +399,12 @@ function LoginScreen({ navigation }) {
     if(!username || !password) return showAlert(t.alertWarning, t.enterCredentials, [], 'warning');
     setLoading(true);
     try {
-      const res = await axios.post(`${API_URL}/auth/login`, { username, password });
+      const res = await api.post(`${API_URL}/auth/login`, { username, password });
       if (res.data.token && res.data.userId) {
         await AsyncStorage.setItem('userToken', res.data.token);
         await AsyncStorage.setItem('userId', res.data.userId);
       }
+      else throw new Error('Missing session');
       navigation.replace('MainTabs');
     } catch (err) {
       showAlert(t.alertError, err.response?.data?.error || t.serverConnectionError, [], 'error');
@@ -618,14 +452,14 @@ function AllInvoicesScreen({ navigation }) {
   const fetchAllInvoices = async (pageNum = 1) => {
     if (pageNum === 1) setLoading(true);
     try {
-      const res = await axios.get(`${API_URL}/invoices?search=${search}&page=${pageNum}&limit=10`);
+      const res = await api.get(`${API_URL}/invoices?search=${encodeURIComponent(search)}&page=${pageNum}&limit=10`);
       if (pageNum === 1) {
         setInvoices(res.data);
       } else {
         setInvoices(prev => [...prev, ...res.data]);
       }
       setHasMore(res.data.length === 10);
-    } catch (err) { console.log(err); }
+    } catch (err) { console.warn("Request failed", err.response?.status); }
     finally { setLoading(false); }
   };
 
@@ -727,14 +561,14 @@ function SearchPatientsScreen({ navigation }) {
   const fetchPatients = async (pageNum = 1) => {
     if (pageNum === 1) setLoading(true);
     try {
-      const res = await axios.get(`${API_URL}/patients?search=${search}&page=${pageNum}&limit=10`);
+      const res = await api.get(`${API_URL}/patients?search=${encodeURIComponent(search)}&page=${pageNum}&limit=10`);
       if (pageNum === 1) {
         setPatients(res.data);
       } else {
         setPatients(prev => [...prev, ...res.data]);
       }
       setHasMore(res.data.length === 10);
-    } catch (err) { console.log(err); }
+    } catch (err) { console.warn("Request failed", err.response?.status); }
     finally { setLoading(false); }
   };
 
@@ -803,7 +637,7 @@ function AddPatientScreen({ navigation }) {
     if(!name) return showAlert(t.alertWarning, t.patientEnterAlert, [], 'warning');
     setLoading(true);
     try {
-      await axios.post(`${API_URL}/patients`, { name, type });
+      await api.post(`${API_URL}/patients`, { name, type });
       showAlert(t.alertSuccess, t.patientRegisteredSuccess, [], 'success');
       setName('');
       setType('patient');
@@ -850,9 +684,9 @@ function PatientInvoicesScreen({ route, navigation }) {
   const fetchInvoices = async () => {
     setLoading(true);
     try {
-      const res = await axios.get(`${API_URL}/invoices/${patient._id}`);
+      const res = await api.get(`${API_URL}/invoices/${patient._id}`);
       setInvoices(res.data);
-    } catch (err) { console.log(err); }
+    } catch (err) { console.warn("Request failed", err.response?.status); }
     finally { setLoading(false); }
   };
 
@@ -938,35 +772,55 @@ function CreateInvoiceScreen({ route, navigation }) {
   const [servicePrice, setServicePrice] = useState('');
   const [serviceDate, setServiceDate] = useState(new Date());
   const [showDatePicker, setShowDatePicker] = useState(false);
-  const [services, setServices] = useState(invoiceToEdit ? [...invoiceToEdit.services] : []);
-  const [amountPaid, setAmountPaid] = useState(invoiceToEdit ? invoiceToEdit.paid.toString() : '');
+  const [sections, setSections] = useState(() => invoiceSections(invoiceToEdit || {}, t.pdfGeneral));
+  const [sectionTitle, setSectionTitle] = useState(sections[0].title);
+  const [services, setServices] = useState(() => sections.flatMap(section => section.services)
+    .map((item, index) => ({...item, name: item.name || item.serviceName, quantity: item.quantity ?? 1, id: 'row-' + index})));
+  const grouped = invoiceSections({sections, services}).filter(section => section.services.length);
+  const [amountPaid, setAmountPaid] = useState(String(invoiceToEdit?.paid ?? ''));
   const [loading, setLoading] = useState(false);
 
   const addService = () => {
-    if (!serviceName || parseInt(serviceQuantity) <= 0 || parseFloat(servicePrice) <= 0) return showAlert(t.alertWarning, t.invalidServiceAlert, [], 'warning');
+    const price = Number(servicePrice);
+    const quantity = Number(serviceQuantity);
+    if (!serviceName.trim() || !Number.isSafeInteger(quantity) || quantity < 1 || !(price > 0) ||
+        cents(price) / 100 !== price || !Number.isSafeInteger(cents(price) * quantity))
+      return showAlert(t.alertWarning, t.invalidServiceAlert, [], 'warning');
+    const title = sectionTitle.trim().replace(/\s+/g, ' ') || t.pdfGeneral;
+    let section = sections.find(s => s.title.toLowerCase() === title.toLowerCase());
+    if (!section) {
+      section = {id: 'section-' + Date.now(), title};
+      setSections(all => [...all, section]);
+    }
+    setSectionTitle(section.title);
     const newService = {
-      id: Date.now().toString(), name: serviceName, quantity: parseInt(serviceQuantity),
-      price: parseFloat(servicePrice), date: serviceDate.toISOString(), total: parseInt(serviceQuantity) * parseFloat(servicePrice)
+      id: Date.now().toString(), name: serviceName.trim(), quantity, sectionId: section.id,
+      price, date: calendarDay(serviceDate), total: cents(price) * quantity / 100
     };
-    setServices([...services, newService].sort((a, b) => new Date(a.date) - new Date(b.date)));
+    setServices([...services, newService]);
     setServiceName(''); setServiceQuantity('1'); setServicePrice('');
   };
 
-  const currentTotal = services.reduce((sum, item) => sum + item.total, 0);
-  const currentPaid = parseFloat(amountPaid) || 0;
-  const currentRemaining = currentTotal - currentPaid;
+  const currentTotal = subtotal(services);
+  const currentPaid = Number(amountPaid);
+  const currentRemaining = (cents(currentTotal) - cents(currentPaid)) / 100;
 
   const saveInvoice = async () => {
     if (services.length === 0) return Alert.alert(t.alertWarning, t.addServicesFirstAlert);
+    if (serviceName.trim() || servicePrice) return Alert.alert(t.alertWarning, t.addServiceToInvoiceBtn);
+    if (!Number.isFinite(currentPaid) || currentPaid < 0 || currentRemaining < 0 || cents(currentPaid)/100 !== currentPaid)
+      return Alert.alert(t.alertWarning, t.amountPaidLabel);
     setLoading(true);
     try {
       const payload = {
-        patientId: patient._id, date: invoiceToEdit ? invoiceToEdit.date : new Date().toISOString(),
-        services, total: currentTotal, paid: currentPaid, remaining: currentRemaining
+        patientId: patient._id, date: invoiceToEdit ? invoiceToEdit.date : calendarDay(new Date()),
+        sections: grouped.map(({id, title}) => ({id, title})),
+        notes: invoiceToEdit?.notes || '', services: grouped.flatMap(group => group.services), total: currentTotal, paid: currentPaid, remaining: currentRemaining
       };
-      if (invoiceToEdit) await axios.delete(`${API_URL}/invoices/${invoiceToEdit._id}`);
-      await axios.post(`${API_URL}/invoices`, payload);
-      await generateInvoicePDF(payload, patient.name, patient.type, lang, t);
+      const result = invoiceToEdit
+        ? await api.put(`${API_URL}/invoices/${invoiceToEdit._id}`, payload)
+        : await api.post(`${API_URL}/invoices`, payload);
+      await generateInvoicePDF(result.data, patient.name, patient.type, lang, t);
       navigation.goBack();
     } catch (err) { Alert.alert(t.alertError, t.saveServerFailed); }
     finally { setLoading(false); }
@@ -980,10 +834,19 @@ function CreateInvoiceScreen({ route, navigation }) {
         <View style={styles.contentCard}>
           <Text style={[styles.sectionTitle, { textAlign: textAlign }]}>{t.addMedicalServiceSection}</Text>
           <TouchableOpacity onPress={() => setShowDatePicker(true)} activeOpacity={0.9}>
-            <View pointerEvents="none"><CustomInput label={t.serviceDateLabel} value={formatDate(serviceDate, lang)} icon="calendar" /></View>
+            <View pointerEvents="none"><CustomInput label={t.serviceDateLabel} value={formatDate(calendarDay(serviceDate), lang)} icon="calendar" /></View>
           </TouchableOpacity>
           {showDatePicker && <DateTimePicker value={serviceDate} mode="date" display="default" onChange={(e, d) => { setShowDatePicker(false); if(d) setServiceDate(d); }} />}
           
+          <Text style={[styles.listSubText, {textAlign}]}>{isRTL ? 'اسم القسم' : 'Section name'}</Text>
+          <CustomInput label={t.pdfGeneral} value={sectionTitle} onChange={setSectionTitle} icon="folder-outline" />
+          {grouped.map(section => (
+            <TouchableOpacity key={section.id} onPress={() => setSectionTitle(section.title)}>
+              <Text style={[styles.listName, { textAlign, color: section.title === sectionTitle ? COLORS.primary : COLORS.textSub }]}>
+                {section.title === sectionTitle ? '● ' : '○ '}{section.title}
+              </Text>
+            </TouchableOpacity>
+          ))}
           <CustomInput label={t.serviceNameLabel} value={serviceName} onChange={setServiceName} icon="medical-bag" />
           
           <View style={{ flexDirection: flexDirection, justifyContent: 'space-between' }}>
@@ -998,7 +861,10 @@ function CreateInvoiceScreen({ route, navigation }) {
         {services.length > 0 && (
           <View style={[styles.contentCard, {marginTop: 20}]}>
             <Text style={[styles.sectionTitle, { textAlign: textAlign }]}>{t.servicesListSection}</Text>
-            {services.map((item, index) => (
+            {grouped.map(section => (
+              <View key={section.id}>
+              <Text style={[styles.listName, {textAlign}]}>{section.title} · {subtotal(section.services).toFixed(2)} {t.currency}</Text>
+              {section.services.map((item, index) => (
               <View key={item.id} style={[styles.modernServiceRow, { flexDirection: flexDirection }]}>
                 <View style={[styles.serviceRowRight, { flexDirection: flexDirection }]}>
                   <View style={[styles.indexCircle, { marginLeft: isRTL ? 12 : 0, marginRight: isRTL ? 0 : 12 }]}>
@@ -1007,7 +873,7 @@ function CreateInvoiceScreen({ route, navigation }) {
                   </View>
                   <View style={[styles.listInfo, { alignItems: isRTL ? 'flex-end' : 'flex-start' }]}>
                     <Text style={[styles.listName, { textAlign: textAlign }]}>{item.name}</Text>
-                    <Text style={[styles.listSubText, { textAlign: textAlign }]}>{item.quantity} × {item.price} {t.currency}</Text>
+                    <Text style={[styles.listSubText, { textAlign: textAlign }]}>{item.quantity} × {item.price} {t.currency} · {displayDate(item.date, lang, true)}</Text>
                   </View>
                 </View>
                 <View style={{flexDirection: flexDirection, alignItems: 'center'}}>
@@ -1019,6 +885,8 @@ function CreateInvoiceScreen({ route, navigation }) {
               </View>
             ))}
             
+              </View>
+            ))}
             <Divider style={{ marginVertical: 20, backgroundColor: COLORS.divider }} />
             <CustomInput label={t.amountPaidLabel} value={amountPaid} onChange={setAmountPaid} numeric icon="cash" />
             
@@ -1109,7 +977,7 @@ function MainTabs({ navigation }) {
                 try {
                   const userId = await AsyncStorage.getItem('userId');
                   if (userId) {
-                    await axios.post(`${API_URL}/auth/logout`, { userId });
+                    await api.post(`${API_URL}/auth/logout`, { userId });
                   }
                 } catch(err) {}
                 await AsyncStorage.removeItem('userToken');
@@ -1284,7 +1152,7 @@ export default function App() {
       <AlertProvider>
       <PaperProvider theme={MD3DarkTheme}>
         <StatusBar barStyle="light-content" backgroundColor={COLORS.background} />
-        <NavigationContainer>
+        <NavigationContainer ref={navigationRef}>
           <Stack.Navigator screenOptions={{ headerShown: false, contentStyle: {backgroundColor: COLORS.background} }}>
             <Stack.Screen name="Login" component={LoginScreen} />
             <Stack.Screen name="MainTabs" component={MainTabs} />

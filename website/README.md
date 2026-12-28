@@ -12,10 +12,9 @@ Vite forwards `/api` to `http://127.0.0.1:5000`. Copy `.env.example` to `.env` a
 
 ## Migration notes
 
-- Website entry: `src/web/main.jsx`. The old Expo project lives in `../app` and is not imported or built. Translation files are separate copies so each project can run independently.
+- The website entry point is `src/web/main.jsx`. Both web and Expo use the invoice helpers and print templates in `../shared`.
 - Real records come only from the existing backend. No example patient records or automatic patient-name translation services are used.
-- Session tokens are held in sessionStorage; the language preference is in localStorage.
-- The current backend has no invoice update endpoint. “New copy” creates another invoice while preserving the original. Reports can be updated through the existing PUT endpoint.
-- PDF export uses the browser print dialog: choose **Save as PDF**, A4, disable browser headers/footers. Print styling is independent of website styling.
-- The prior changes had replaced the original raster logo/stamp and invoice template. The web print layout restores the previous blue, white, date-grouped structure, but currently retains the available SVG logo/stamp. Exact historical visual matching requires the original logo/stamp or a reference PDF.
-- The existing backend remains responsible for authentication and authorization; no backend source or database has been modified.
+- Session tokens are held in sessionStorage. The language preference is in localStorage. Use an existing account or follow the [account setup instructions](../README.md).
+- “New copy” saves a separate invoice. Expo edits use PUT to preserve the original invoice ID.
+- For PDF export choose **Save as PDF**, A4 and disable browser headers and footers. Each named section has one heading and one table with a service date column. Only column labels repeat across pages. The website uses local Cairo fonts and the original PNG logo and stamp.
+- Matching section titles merge after trimming, whitespace normalization and case folding. Services sort oldest first within each section. Legacy records without a valid date print last with a dash.

@@ -77,11 +77,24 @@ test("patient editing, sections and printable images", async ({ page }) => {
         .locator("img")
         .evaluateAll((images) => images.every((img) => img.naturalWidth > 0)),
     ).toBe(true);
-    await expect(page.locator('.brand-logo')).toBeVisible();
-    await expect(page.locator('.stamp-viewport')).toBeVisible();
-    expect(await page.locator('.brand-logo').evaluate((img) => img.naturalWidth)).toBe(3508);
-    expect(await page.locator(".date-group").first().innerText()).toContain(
-      "Earlier visit",
+    await expect(page.locator(".brand-logo")).toBeVisible();
+    await expect(page.locator(".stamp-viewport")).toBeVisible();
+    expect(
+      await page.locator(".brand-logo").evaluate((img) => img.naturalWidth),
+    ).toBe(3508);
+    await expect(page.locator(".section-label")).toHaveText([
+      "Consultations",
+      "Equipment",
+    ]);
+    await expect(
+      page.locator(".invoice-section").first().locator("tbody td:nth-child(3)"),
+    ).toHaveText(["Earlier visit", "Later visit"]);
+    await expect(
+      page.locator(".invoice-section").first().locator(".date"),
+    ).toHaveText(["01/09/2026", "12/09/2026"]);
+    await expect(page.locator("thead .section-label")).toHaveCount(0);
+    await expect(page.locator(".subtotal strong").first()).toContainText(
+      "20.00",
     );
     await page.screenshot({
       path: `test-results/invoice-sections-${lang}.png`,

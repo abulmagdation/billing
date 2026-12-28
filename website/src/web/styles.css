@@ -29,9 +29,18 @@
   padding: 12px;
 }
 .section-preview h3 {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  overflow-wrap: anywhere;
+  background: #eff8f6;
+  padding: 8px 12px;
+  border-radius: 7px;
   font-size: 14px;
   color: #167d74;
 }
+.section-preview h3 span { flex-shrink: 0; font-size: 12px; }
 .section-preview > div {
   display: flex;
   gap: 15px;
@@ -42,6 +51,7 @@
 }
 .section-preview > div > span {
   flex: 1;
+  overflow-wrap: anywhere;
 }
 .section-preview small {
   display: block;
